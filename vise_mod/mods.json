@@ -1,0 +1,16 @@
+{
+  "id": "halal-mod",
+  "name": "Halal Mod",
+  "version": "0.7.4",
+  "author": "mohamedamr987",
+  "description": "Non-destructive GTA VI (1.0.2.1) modesty & content-filter mod with a top-left overlay (Home), cutscene warning banner (F11/F12), animal/uniform protection, and gender-aware modest NPC clothing.",
+  "game_build": "Series X 1.0.2.1",
+  "entry": "scripts/halal_mod.luau",
+  "license": "MIT",
+  "repository": "https://github.com/mohamedamr987/halal-mod-gta6",
+  "safety": {
+    "dry_run_default": false,
+    "modifies_game_files": false,
+    "modifies_saves": false
+  }
+}

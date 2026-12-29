@@ -1,0 +1,20 @@
+# Private backups, game saves, and launcher configs (NEVER commit)
+backups/
+
+# Third-party binaries, SDK archives, and upstream data dumps
+deps/
+
+# Legacy standalone desktop editor
+optional_desktop_editor/
+
+# Generated release archives
+release/
+
+# Local build artifacts and Python cache
+*.o
+*.obj
+*.log
+__pycache__/
+*.py[cod]
+tests/*.exe
+gui/*.exe
