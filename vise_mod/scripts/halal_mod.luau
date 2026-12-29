@@ -1,22 +1,20 @@
 --!strict
 -- ============================================================================
--- Halal Mod (v0.7.4) - Male Normal Shorts Modest + Uniform/Animal-Safe
+-- Halal Mod (v0.7.7) - Full Pool Scan + Speedo Tag Probe + Cooldown Retries
 -- ============================================================================
--- Changes in v0.7.4:
---   * Gender-split modesty rules:
---       - FEMALES: unchanged (bikinis, crops, tanks, mini skirts/dresses,
---         shorts, swimsuits, lingerie, mesh all covered with hoodie + pants).
---       - MALES: normal shorts (cargo, chino, board, baggy denim, basketball,
---         sports, track, classic swim shorts) are treated as MODEST and KEPT!
---         Only bottoms shorter than normal shorts (briefs, boxers, towel,
---         short/mid-thigh/split-hem swim shorts, cutoffs) get replaced.
---         If a man wears normal shorts + no shirt, ONLY a modest top is added.
---       - Known casual/street male models (from game_data.tsv) are left alone
---         unless a worn item matches a revealing top/bottom hash.
---   * Expands uniform/service exclusion using game_data.tsv (EMTs, coast guard,
---     security guards, prison guards, park rangers, medical/service workers).
---   * Caps outfit inspections to 3 per scan tick to prevent frame hitches
---     (fixes the 48ms vise-luau hitch seen in vise.log).
+-- Fixes in v0.7.7:
+--   * Scans ALL live peds (World.get_all_peds(1024) instead of truncating at
+--     arbitrary slot 256) so nearby bikini/club women are never skipped!
+--   * Replaces permanent 4-try give-up with cooldown retries (up to 12 tries,
+--     6s stream timeout, keeps bottoms on females through try 6, falls back
+--     to _COPY_APPEARANCE_OF_PED_TO_OUTFIT_COLLECTION when copy returns 0 items).
+--   * Probes unnamed/swim male NPCs with MALE_TOO_SHORT_TAGS (speedo, briefs,
+--     underwear, boxers, swimsuit, swimwear, bikini, thong, towel, etc.) —
+--     covers Speedos/briefs/swimsuits in hoodie + long pants while keeping
+--     men in normal shorts/shirts/pants untouched!
+--   * Expands clubwear/bikini strip tags (bodysuit, fishnet, stockings, leotard,
+--     catsuit, monokini, swim, thong, halter, tubetop, strapless, cropped).
+--   * Logs exact JOB_FAIL reasons and pool counts for diagnostics.
 
 local World = require("world_helpers")
 
@@ -74,7 +72,9 @@ local cfg: LiveCfg = {
 local DEFAULT_OUTFIT_VARIANT = 0x44E21C90
 local FEMALE_FALLBACK_TOP = 0x2F617C6D -- Key Lento Sunset Hoodie (female)
 local MALE_FALLBACK_TOP = 0x33BA6DB2   -- Second-Hand Sweatshirt (male)
-local MAX_STARTS_PER_SCAN = 3
+local MAX_STARTS_PER_SCAN = 4
+local MAX_ATTEMPTS = 12
+local JOB_TIMEOUT_S = 6.0
 
 -- Female (_fr1_) full-length modest tops (cropped Eris hoodies excluded)
 local FEMALE_TOPS: { number } = {
@@ -120,6 +120,42 @@ local MALE_BOTTOMS: { number } = {
     0x0D079399, -- Large Pocket Cargos (Khaki)
     0x278B48A0, -- Hunting Cargos (Forest Camo)
     0x08E4B12C, -- Leather Jeans (Black)
+}
+
+-- Garment-only tags for MISC::_REMOVE_OUTFIT_COLLECTION_ITEMS_WITH_TAG.
+-- NEVER include body/identity tags (head, heads, hair, hairstyles, eyes, skin,
+-- teeth, stubble, body, legs, torso, arms, hands, feet) or shoes/accessories!
+-- Core confirmed tags from VISE docs/luau-cookbook.md:
+--   tops, tshirts, bras, bikini, bottoms, shorts, skirts
+local TOP_TAG_NAMES: { string } = {
+    "tops", "tshirts", "bras", "bikini", "bikinitop", "bikinitops", "bratops",
+    "shirts", "blouses", "sweaters", "sweatshirts", "hoodies", "jackets",
+    "coats", "outerwear", "vests", "tanktops", "tanktop", "tank", "tanks",
+    "croptops", "croptop", "cropped", "crops", "corsets", "bustiers",
+    "coverups", "midlayer", "baselayer", "halter", "haltertop", "tubetop",
+    "tube", "strapless", "top", "shirt", "bra", "bikinis",
+}
+
+local BOTTOM_TAG_NAMES: { string } = {
+    "bottoms", "shorts", "skirts", "dresses", "dress", "swimwear", "swimsuits",
+    "swimsuit", "swim", "underwear", "panties", "lingerie", "bodysuits",
+    "bodysuit", "catsuit", "leotard", "monokini", "fishnet", "fishnets",
+    "stockings", "jumpsuits", "rompers", "overalls", "leggings", "tights",
+    "pants", "jeans", "trousers", "miniskirts", "minidresses", "bikinibottom",
+    "bikinibottoms", "boxers", "briefs", "swimbriefs", "speedo", "speedos",
+    "thong", "thongs", "trunks", "towels", "towel", "undies", "onepiece",
+    "onepieces", "fullbody", "nightwear", "sleepwear", "robe", "robes",
+    "pajamas", "bottom", "skirt", "short", "pant", "jean",
+}
+
+-- Tags that indicate a man is wearing something SHORTER than normal shorts
+-- (strictly excludes "short", "shorts", "bottom", "bottoms", "pants", "jeans"!)
+local MALE_TOO_SHORT_TAG_NAMES: { string } = {
+    "speedo", "speedos", "briefs", "swimbriefs", "swimbrief",
+    "underwear", "undies", "boxers", "panties", "lingerie",
+    "bikini", "bikinibottom", "bikinibottoms", "thong", "thongs",
+    "towel", "towels", "jockstrap", "swimsuit", "swimsuits", "swimwear",
+    "swim", "monokini", "budgiesmugglers", "beachbriefs", "micro",
 }
 
 -- Standard JOAAT32 hashes for law enforcement / emergency / security groups
@@ -226,19 +262,23 @@ local SERVICE_MODELS: { [string]: boolean } = {
 
 local MALE_CASUAL_MODELS: { [string]: boolean } = {
     ["0x0323EA959DAF6D5C"] = true, ["0x09F52475B7518AE5"] = true, ["0x11CE72690BB236BC"] = true, ["0x13BB5F7616899F6D"] = true, -- vise-validate: model-hash
-    ["0x2A183FEB65E84A8C"] = true, ["0x57703B892E19BFB7"] = true, ["0x5811C7659F82FBAB"] = true, ["0x5CAAD4E2E9561012"] = true, -- vise-validate: model-hash
-    ["0x6955E94595097D7C"] = true, ["0x6F4A92E77592F563"] = true, ["0x7A6604249727B63F"] = true, ["0x84A9F662ACAE3344"] = true, -- vise-validate: model-hash
-    ["0x86F6FD1D6950BF3D"] = true, ["0x91D8F38C82134E06"] = true, ["0x964E50D3F75B1144"] = true, ["0x96826311FB061B98"] = true, -- vise-validate: model-hash
+    ["0x2A183FEB65E84A8C"] = true, ["0x4554DD7544D4916D"] = true, ["0x51CFBDC89C6EE592"] = true, ["0x522BD429401B50A5"] = true, -- vise-validate: model-hash
+    ["0x57703B892E19BFB7"] = true, ["0x5811C7659F82FBAB"] = true, ["0x5CAAD4E2E9561012"] = true, ["0x6955E94595097D7C"] = true, -- vise-validate: model-hash
+    ["0x6F4A92E77592F563"] = true, ["0x7A6604249727B63F"] = true, ["0x84A9F662ACAE3344"] = true, ["0x86F6FD1D6950BF3D"] = true, -- vise-validate: model-hash
+    ["0x91D8F38C82134E06"] = true, ["0x91E16AFB10DB2C21"] = true, ["0x964E50D3F75B1144"] = true, ["0x96826311FB061B98"] = true, -- vise-validate: model-hash
     ["0xAB8DF6C27B09EB9B"] = true, ["0xAC3482C95BD9C551"] = true, ["0xB50ECC15B661FDE5"] = true, ["0xB7994351C2B24C88"] = true, -- vise-validate: model-hash
     ["0xC7B77BD15CC17384"] = true, ["0xCB497456903293DE"] = true, ["0xCDE2077F65E4A194"] = true, ["0xD7BAD4E7696DAD03"] = true, -- vise-validate: model-hash
     ["0xD8AB84D6E479A62A"] = true, ["0xE020EF3A1A48776F"] = true, -- vise-validate: model-hash
 }
 
 local MALE_SWIM_MODELS: { [string]: boolean } = {
-    ["0x00541A3823676E19"] = true, ["0x184CA4D03E5B4CEC"] = true, ["0x18D9C65D3A007740"] = true, ["0x2A48446C69F9D5FA"] = true, -- vise-validate: model-hash
-    ["0x319748DE90CE237C"] = true, ["0x6711F5ABD530E273"] = true, ["0x67BDB9CC6A2F38BD"] = true, ["0x713815A915DB4A0A"] = true, -- vise-validate: model-hash
-    ["0x8C57769D1D726E6B"] = true, ["0x97EB860B08D7BFB4"] = true, ["0x993BEC8441505093"] = true, ["0xA4A95D087FC214C7"] = true, -- vise-validate: model-hash
+    ["0x00541A3823676E19"] = true, ["0x184CA4D03E5B4CEC"] = true, ["0x18D9C65D3A007740"] = true, ["0x6711F5ABD530E273"] = true, -- vise-validate: model-hash
+    ["0x713815A915DB4A0A"] = true, ["0x8C57769D1D726E6B"] = true, ["0x993BEC8441505093"] = true, ["0xA4A95D087FC214C7"] = true, -- vise-validate: model-hash
     ["0xC0052BC7EC88C1B7"] = true, -- vise-validate: model-hash
+}
+
+local MALE_NAKED_MODELS: { [string]: boolean } = {
+    ["0x2A48446C69F9D5FA"] = true, ["0x319748DE90CE237C"] = true, ["0x67BDB9CC6A2F38BD"] = true, ["0x97EB860B08D7BFB4"] = true, -- vise-validate: model-hash
 }
 
 local UNIFORM_ITEMS: { [number]: boolean } = {
@@ -701,6 +741,7 @@ type PedCandidate = {
 local dressed_peds: { [string]: boolean } = {}
 local skipped_peds: { [string]: boolean } = {}
 local attempted_peds: { [string]: number } = {}
+local next_try_at: { [string]: number } = {}
 local active_peds: { [string]: boolean } = {}
 local active_jobs: { OutfitJob } = {}
 local pair_cache: { [number]: string } = {}
@@ -709,7 +750,9 @@ local logged_models: { [string]: boolean } = {}
 local logged_model_count = 0
 
 local scan_accum = 0.0
+local total_time_s = 0.0
 local world_ready_s = 0.0
+local last_pool_log_s = -99.0
 local revoked_on_boot = false
 local was_cutscene = false
 local shield_active = false
@@ -735,6 +778,14 @@ local player_law_fac = 0
 local player_law_checked = false
 local rel_group_native_ok = true
 local get_item_native_ok = true
+local remove_tag_native_ok = true
+local top_tag_entries: { { name: string, hash: number } }? = nil
+local bot_tag_entries: { { name: string, hash: number } }? = nil
+local male_short_tag_entries: { { name: string, hash: number } }? = nil
+local logged_strip_models: { [string]: boolean } = {}
+local logged_strip_count = 0
+local logged_male_tag_models: { [string]: boolean } = {}
+local logged_male_tag_count = 0
 
 local function log(msg: string)
     vise.log("[HalalMod] " .. msg)
@@ -940,12 +991,142 @@ local function read_collection_items(c: number): { number }
     return items
 end
 
+local function ensure_tag_tables()
+    if top_tag_entries ~= nil and bot_tag_entries ~= nil and male_short_tag_entries ~= nil then
+        return
+    end
+    if vise.joaat == nil then
+        remove_tag_native_ok = false
+        return
+    end
+    local function build_list(names: { string }): { { name: string, hash: number } }
+        local out: { { name: string, hash: number } } = {}
+        for _, nm in ipairs(names) do
+            local ok_h, h = pcall(vise.joaat, nm)
+            if ok_h and type(h) == "number" and h ~= 0 then
+                table.insert(out, { name = nm, hash = h })
+            end
+        end
+        return out
+    end
+    top_tag_entries = build_list(TOP_TAG_NAMES)
+    bot_tag_entries = build_list(BOTTOM_TAG_NAMES)
+    male_short_tag_entries = build_list(MALE_TOO_SHORT_TAG_NAMES)
+end
+
+local function strip_tag_list(c: number, entries: { { name: string, hash: number } }, summary: { string }): number
+    local total = 0
+    for _, entry in ipairs(entries) do
+        if not remove_tag_native_ok then break end
+        local cnt = 0
+        for _ = 1, 16 do
+            local ok_r, hit = ncall("MISC::_REMOVE_OUTFIT_COLLECTION_ITEMS_WITH_TAG", "i32,u32->b", c, entry.hash)
+            if not ok_r then
+                remove_tag_native_ok = false
+                log("Note: MISC::_REMOVE_OUTFIT_COLLECTION_ITEMS_WITH_TAG failed; disabling tag stripping")
+                return total
+            end
+            if hit ~= true then
+                break
+            end
+            cnt += 1
+        end
+        if cnt > 0 then
+            total += cnt
+            table.insert(summary, entry.name .. ":" .. tostring(cnt))
+        end
+    end
+    return total
+end
+
+local function strip_clothing_by_tag(
+    c: number,
+    is_male: boolean,
+    mkey: string,
+    strip_tops: boolean,
+    strip_bottoms: boolean,
+    before_count: number
+): boolean
+    if not remove_tag_native_ok then
+        return true
+    end
+    ensure_tag_tables()
+    if not remove_tag_native_ok or top_tag_entries == nil or bot_tag_entries == nil then
+        return true
+    end
+    local summary: { string } = {}
+    local total = 0
+    if strip_tops then
+        total += strip_tag_list(c, top_tag_entries, summary)
+    end
+    if strip_bottoms then
+        total += strip_tag_list(c, bot_tag_entries, summary)
+    end
+    local after_items = read_collection_items(c)
+    local after_count = #after_items
+    if not logged_strip_models[mkey] and logged_strip_count < 40 then
+        logged_strip_models[mkey] = true
+        logged_strip_count += 1
+        log(string.format(
+            "STRIP [%s] model=%s %d->%d total=%d tags=[%s]",
+            if is_male then "M" else "F", mkey, before_count, after_count, total,
+            if #summary > 0 then table.concat(summary, ",") else "none"
+        ))
+    end
+    -- Safety guard: never apply if body/head/skin items were unexpectedly wiped!
+    if before_count >= 10 and after_count < 4 then
+        remove_tag_native_ok = false
+        log(string.format(
+            "SAFETY: aborted tag strip on %s (%d->%d items); disabling tag stripping to prevent missing body/head",
+            mkey, before_count, after_count
+        ))
+        return false
+    end
+    return true
+end
+
 local function cancel_all_jobs()
     for _, job in ipairs(active_jobs) do
         ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", job.collection)
     end
     table.clear(active_jobs)
     table.clear(active_peds)
+end
+
+local function copy_ped_into_collection(ped: string): (number?, { number })
+    local ok_req, c = ncall("MISC::_REQUEST_OUTFIT_COLLECTION", "->u32")
+    if not ok_req or type(c) ~= "number" or (c % 65536) == 65535 then
+        return nil, {}
+    end
+    local ok_cp, copied = ncall("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,u32->b", ped, c)
+    if ok_cp and copied == true then
+        local worn = read_collection_items(c)
+        if #worn > 0 then
+            return c, worn
+        end
+        -- Fallback for club/unique/preset peds where COPY_PED_OUTFIT returned 0 items
+        ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", c)
+        local ok_r2, c2 = ncall("MISC::_REQUEST_OUTFIT_COLLECTION", "->u32")
+        if ok_r2 and type(c2) == "number" and (c2 % 65536) ~= 65535 then
+            local ok_ca, ca_ok = ncall("MISC::_COPY_APPEARANCE_OF_PED_TO_OUTFIT_COLLECTION", "h,u32->b", ped, c2)
+            if ok_ca and ca_ok == true then
+                return c2, read_collection_items(c2)
+            end
+            ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", c2)
+        end
+        -- Fall back to original copy if appearance copy wasn't available
+        local ok_r3, c3 = ncall("MISC::_REQUEST_OUTFIT_COLLECTION", "->u32")
+        if ok_r3 and type(c3) == "number" and (c3 % 65536) ~= 65535 then
+            local ok_cp3, cp3 = ncall("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,u32->b", ped, c3)
+            if ok_cp3 and cp3 == true then
+                return c3, {}
+            end
+            ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", c3)
+        end
+        return nil, {}
+    end
+    ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", c)
+    return nil, {}
 end
 
 local function start_modest_outfit(cand: PedCandidate, attempt_num: number): boolean
@@ -962,19 +1143,12 @@ local function start_modest_outfit(cand: PedCandidate, attempt_num: number): boo
     local top_hash = tops[(seed % #tops) + 1]
     local bot_hash = bots[((math.floor(seed / 5)) % #bots) + 1]
 
-    local ok_req, c = ncall("MISC::_REQUEST_OUTFIT_COLLECTION", "->u32")
-    if not ok_req or type(c) ~= "number" or (c % 65536) == 65535 then
+    local c_opt, worn = copy_ped_into_collection(ped)
+    if c_opt == nil then
+        next_try_at[ped] = total_time_s + 3.0
         return false
     end
-
-    local ok_cp, copied = ncall("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,u32->b", ped, c)
-    if not ok_cp or copied ~= true then
-        ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", c)
-        return false
-    end
-
-    -- Inspect worn items BEFORE modifying the collection!
-    local worn = read_collection_items(c)
+    local c = c_opt :: number
     local has_uniform = false
     local has_modest_top = false
     local has_modest_bot = false
@@ -1028,26 +1202,53 @@ local function start_modest_outfit(cand: PedCandidate, attempt_num: number): boo
     if is_male then
         local is_casual_model = MALE_CASUAL_MODELS[mkey] == true
         local is_swim_model = MALE_SWIM_MODELS[mkey] == true
+        local is_naked_model = MALE_NAKED_MODELS[mkey] == true
 
-        if has_rev_bot then
-            -- Explicitly wearing shorter than normal shorts (briefs/boxers/towel/short swim/cutoffs)
+        -- Probe unnamed/swim males for Speedo/briefs/underwear/boxers/swimsuit/thong/towel tags!
+        -- (Never probes "short"/"shorts"/"bottoms"/"pants", so normal shorts remain untouched.)
+        local male_tag_hits: { string } = {}
+        local male_tag_removed = 0
+        if not is_casual_model and not has_rev_bot and not is_naked_model and remove_tag_native_ok then
+            ensure_tag_tables()
+            if remove_tag_native_ok and male_short_tag_entries ~= nil then
+                male_tag_removed = strip_tag_list(c, male_short_tag_entries, male_tag_hits)
+                if not logged_male_tag_models[mkey] and logged_male_tag_count < 30 then
+                    logged_male_tag_models[mkey] = true
+                    logged_male_tag_count += 1
+                    if male_tag_removed > 0 then
+                        log(string.format("M_TAG_HIT [M] model=%s removed=%d tags=[%s]", mkey, male_tag_removed, table.concat(male_tag_hits, ",")))
+                    else
+                        log(string.format("M_TAG_MISS [M] model=%s (swim=%s n=%d)", mkey, tostring(is_swim_model), #worn))
+                    end
+                end
+            end
+        end
+
+        if has_rev_bot or is_naked_model or male_tag_removed > 0 then
+            -- Speedo / briefs / boxers / towel / swimsuit / cutoffs / naked model -> hoodie + long pants!
             need_bot = true
-            need_top = (not has_modest_top) or has_rev_top
-        elseif has_modest_bot then
-            -- Wearing normal shorts or long pants: KEEP his bottoms!
+            need_top = true
+        elseif has_rev_top then
+            -- Tank/crop/mesh top: add modest top ONLY, keep his shorts/pants!
             need_bot = false
-            need_top = (not has_modest_top) or has_rev_top
-        elseif is_casual_model and not has_rev_top and not is_swim_model then
-            -- Known casual/street/normal-shorts male model with no revealing items: LEAVE ALONE!
+            need_top = true
+        elseif is_swim_model then
+            -- Beach swimwear male model without Speedo/briefs tag: keep his swim shorts, cover bare torso only!
+            need_bot = false
+            need_top = not has_modest_top
+        elseif has_modest_bot or is_casual_model then
             ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", c)
             skipped_peds[ped] = true
             skip_male_casual += 1
-            log_model_diag("SKIP_MALE_CASUAL", true, mkey, cand.rel, cand.law_fac, cand.outfit_hash, worn)
+            log_model_diag("SKIP_MALE_MODEST", true, mkey, cand.rel, cand.law_fac, cand.outfit_hash, worn)
             return false
         else
-            -- Swimwear/naked model or unnamed ambient male with unknown garments: cover safely
-            need_top = (not has_modest_top) or has_rev_top
-            need_bot = true
+            -- Unnamed ambient male with no Speedo/briefs/swimsuit tag: keep his shorts & outfit untouched!
+            ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", c)
+            skipped_peds[ped] = true
+            skip_male_casual += 1
+            log_model_diag("SKIP_MALE_DEFAULT", true, mkey, cand.rel, cand.law_fac, cand.outfit_hash, worn)
+            return false
         end
 
         if not need_top and not need_bot then
@@ -1073,6 +1274,13 @@ local function start_modest_outfit(cand: PedCandidate, attempt_num: number): boo
         ncall("MISC::_REMOVE_OUTFIT_COLLECTION_ITEM", "u32,u32->b", c, rh)
     end
 
+    -- Replace (don't stack!) by stripping existing clothing items via verified outfit tags.
+    -- Body/identity tags (head, hair, eyes, skin, teeth, stubble) and shoes/accessories stay untouched.
+    if not strip_clothing_by_tag(c, is_male, mkey, need_top, need_bot, #worn) then
+        ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", c)
+        return false
+    end
+
     local diag_tag = if is_male and not need_bot then "DRESS_TOP" else "DRESS"
     log_model_diag(diag_tag, is_male, mkey, cand.rel, cand.law_fac, cand.outfit_hash, worn)
 
@@ -1083,7 +1291,7 @@ local function start_modest_outfit(cand: PedCandidate, attempt_num: number): boo
     if need_top then
         local top_pair: string? = nil
         local top_ok = false
-        if attempt_num >= 3 then
+        if attempt_num >= 6 then
             local fb = if is_male then MALE_FALLBACK_TOP else FEMALE_FALLBACK_TOP
             top_pair, top_ok = resolve_item_pair(fb)
             if top_ok then top_hash = fb end
@@ -1105,7 +1313,7 @@ local function start_modest_outfit(cand: PedCandidate, attempt_num: number): boo
         end
     end
 
-    if need_bot and attempt_num < 3 then
+    if need_bot and attempt_num < 6 then
         local bot_pair, bot_ok = resolve_item_pair(bot_hash)
         if not bot_ok then
             for _, cand_b in ipairs(bots) do
@@ -1171,17 +1379,27 @@ local function tick_jobs(dt: number)
                     end
                 else
                     fail_count += 1
-                    if fail_count <= 15 then
-                        log(string.format("APPLY retry [%s] model=%s try=%d", job.gender, job.model, attempted_peds[job.ped] or 0))
+                    local tries = attempted_peds[job.ped] or 0
+                    next_try_at[job.ped] = total_time_s + (if tries < 4 then 2.5 else 10.0)
+                    if fail_count <= 25 then
+                        log(string.format(
+                            "JOB_FAIL [%s] reason=apply_false ok=%s ret=%s model=%s try=%d",
+                            job.gender, tostring(ok_ap), tostring(applied), job.model, tries
+                        ))
                     end
                 end
                 done = true
             end
         end
 
-        if not done and job.elapsed >= 4.0 then
+        if not done and job.elapsed >= JOB_TIMEOUT_S then
             ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", job.collection)
             fail_count += 1
+            local tries = attempted_peds[job.ped] or 0
+            next_try_at[job.ped] = total_time_s + (if tries < 4 then 3.0 else 10.0)
+            if fail_count <= 25 then
+                log(string.format("JOB_FAIL [%s] reason=timeout model=%s try=%d", job.gender, job.model, tries))
+            end
             done = true
         end
 
@@ -1284,16 +1502,21 @@ local function scan_peds(player_ped: string, px: number, py: number, pz: number)
 
     local radius = cfg.scan_radius_m or 60.0
     local r2 = radius * radius
-    local peds = World.get_all_peds(256)
+    -- Scan ALL live peds in the pool (not truncated at arbitrary slot 256!)
+    local peds = World.get_all_peds(1024)
     local candidates: { PedCandidate } = {}
+    local in_radius = 0
 
     for _, ped in ipairs(peds) do
-        if ped ~= player_ped and not dressed_peds[ped] and not skipped_peds[ped] and not active_peds[ped] and (attempted_peds[ped] or 0) < 4 then
+        local tries = attempted_peds[ped] or 0
+        local ready_retry = (next_try_at[ped] or 0.0) <= total_time_s
+        if ped ~= player_ped and not dressed_peds[ped] and not skipped_peds[ped] and not active_peds[ped] and tries < MAX_ATTEMPTS and ready_retry then
             local ok_e, ex, ey, ez = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
             if ok_e and type(ex) == "number" then
                 local dx, dy, dz = ex - px, ey - py, ez - pz
                 local d2 = dx * dx + dy * dy + dz * dz
                 if d2 <= r2 then
+                    in_radius += 1
                     local ok_mod, model_raw = ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped)
                     local mkey = if ok_mod then normalize_model_hex(model_raw) else "unknown"
 
@@ -1346,6 +1569,11 @@ local function scan_peds(player_ped: string, px: number, py: number, pz: number)
         end
     end
 
+    if (#peds > 256 or in_radius > 40) and (total_time_s - last_pool_log_s) >= 20.0 then
+        last_pool_log_s = total_time_s
+        log(string.format("POOL live=%d pending_in_radius=%d active_jobs=%d", #peds, in_radius, #active_jobs))
+    end
+
     table.sort(candidates, function(a, b)
         return a.dist_sq < b.dist_sq
     end)
@@ -1363,6 +1591,7 @@ local function scan_peds(player_ped: string, px: number, py: number, pz: number)
 end
 
 vise.on_tick(function(dt: number)
+    total_time_s += dt
     if not native_ok() then return end
     if not revoked_on_boot then
         revoked_on_boot = true
@@ -1403,4 +1632,4 @@ vise.on_unload(function(_reason: string)
     ))
 end)
 
-log("Halal Mod v0.7.4 started (male normal shorts kept modest, uniform/animal-safe, hitch-capped)")
+log("Halal Mod v0.7.7 started (full pool 1024, Speedo tag probe, cooldown retries, clean tag strip)")

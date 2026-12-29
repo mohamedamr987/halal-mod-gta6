@@ -1,4 +1,4 @@
-# Halal Mod (`v0.7.4`)
+# Halal Mod (`v0.7.7`)
 
 A **non-destructive**, offline single-player modesty and content-filter mod for **Grand Theft Auto VI (Series X `1.0.2.1`)** running on **Vodka-RDNA** with **[VISE](https://github.com/letilav0/VISE)**.
 
@@ -11,11 +11,10 @@ It pairs:
 ## Features
 
 - **Modest NPC Clothing (Women & Men)**
-  - Covers women wearing revealing beachwear/bikinis/crops/mini skirts/shorts with full-length hoodies/sweatshirts and jeans/cargos/sweatpants.
-  - Covers shirtless/briefs/short-swimwear men with full-length modest tops and bottoms.
-  - **Normal male shorts are kept modest** — cargo, chino, board, baggy denim, basketball/sports, track, and classic swim shorts are kept untouched. Only bottoms shorter than normal shorts (briefs, boxers, bath towel, short/mid-thigh/split-hem swim shorts, cutoffs) are replaced. If a man wears normal shorts without a shirt, only a modest top is added.
-  - Closest-first NPC processing (`256` pool scan, `10` concurrent outfit jobs, inspection capped at `3` per scan tick to prevent frame hitches).
-  - Removes known revealing items before applying modest clothing (`MISC::_REMOVE_OUTFIT_COLLECTION_ITEM`) and never clones the player's outfit or hides NPCs.
+  - Covers women wearing revealing beachwear/bikinis/crops/mini skirts/shorts/clubwear with full-length hoodies/sweatshirts and jeans/cargos/sweatpants — cleanly **replacing** old clothes by outfit tag (`MISC::_REMOVE_OUTFIT_COLLECTION_ITEMS_WITH_TAG`) instead of stacking two outfits on top of each other.
+  - **Normal male shorts are kept modest** — cargo, chino, board, baggy denim, basketball/sports, track, and classic swim shorts are kept untouched. Men wearing **Speedos, briefs, boxers, underwear, towels, swimsuits, or cutoffs** (detected via `items.tsv` and tag probing on `MALE_TOO_SHORT_TAG_NAMES`) are replaced with a hoodie + long pants; known `a_m_*_swim_*` beach swimmers without Speedo/briefs tags get a modest top only.
+  - **Full pool scan & cooldown retries** — scans up to `1,024` live peds (instead of truncating at arbitrary slot `256`), sorts closest-first, keeps `10` concurrent jobs, caps inspections at `4` per scan tick, retries failed/streaming NPCs with cooldowns (up to `12` attempts), and falls back to `MISC::_COPY_APPEARANCE_OF_PED_TO_OUTFIT_COLLECTION` when `_COPY_PED_OUTFIT_TO_COLLECTION` returns `0` items.
+  - Never clones the player's outfit and never hides NPCs.
 - **Animal & Wildlife Protection (3 Layers)**
   - Uses `PED::IS_PED_HUMAN`, `ENTITY::GET_IS_ANIMAL`, and **261 exact animal/bird/fish/dog MM3-64 model hashes** from `peds.json` so seagulls, crows, dogs, iguanas, pelicans, and wildlife are never dressed.
 - **Police, Emergency & Uniform Protection**
@@ -30,6 +29,20 @@ It pairs:
 
 ---
 
+## Compatibility
+
+Built for **Grand Theft Auto VI build `1.0.2.1`** (`game_scarlett_master.exe` / Xbox Series X `1.0.2.1` VISE profile).
+
+| Runner / Platform | `scripts/halal_mod.luau` | `mods/halal_mod.dll` Overlay | Notes |
+| :--- | :---: | :---: | :--- |
+| **Vodka-RDNA** (Windows) | Live-tested | Live-tested | Primary test environment (Borderless mode, `Home` key) |
+| **Vodka / Vodka Continued / LarpCity / CNF-Larp / Larp-AMD / Tequila / VIctory / Darner** (Windows) | Expected (VISE) | Expected (`mods/*.dll`) | Requires VISE `1.2.1+` (`xinput1_4.dll`); overlay offset `Y=130` was tuned for Vodka's FPS box |
+| **Coroq (`v1.5.1+`) / Kelvaroq** (Windows) | Expected (VISE-Kelvaroq) | Not supported directly | Use `vise_kelvaroq_hook.dll` script-hook mode; configure via `scripts/halal_mod_cfg.luau` |
+| **Linux (`PengVIn` / `xmem` / Vesper)** | Expected (VISE Linux) | Windows-only | Configure via `scripts/halal_mod_cfg.luau` |
+| Other game builds (non-`1.0.2.1`) | Needs matching profile | — | Safe no-op until VISE adds a profile for that build |
+
+---
+
 ## Requirements
 
 - **Grand Theft Auto VI** — Xbox Series X build **`1.0.2.1`** (offline single-player)
@@ -41,7 +54,7 @@ It pairs:
 ## Installation
 
 1. **Back up** your runner's `mods/`, `scripts/`, and save folder first.
-2. Download **`HalalMod-v0.7.4-win64.zip`** from the [Releases](../../releases) page (verify against `SHA256SUMS.txt` if desired).
+2. Download **`HalalMod-v0.7.7-win64.zip`** from the [Releases](../../releases) page (verify against `SHA256SUMS.txt` if desired).
 3. Extract the zip contents into your Vodka-RDNA runner root (the folder containing `vodka.exe`, `mods/`, and `scripts/`):
    ```text
    <runner-root>/
@@ -85,7 +98,7 @@ Menu changes save atomically to `mods/halal_mod.ini` and live-sync to `scripts/h
 
 ## Known Limitations
 
-- GTA VI's public hash lists do not yet name most **ambient NPC garment hashes** (nor roughly half of ambient ped model hashes). Known normal-length male shorts (from `items.tsv`) and known casual/street male models (from `game_data.tsv`) are left untouched; **unnamed** ambient male NPCs are currently covered conservatively with a modest top + long pants so briefs/swim-briefs don't slip through.
+- GTA VI's public hash lists do not yet name most **ambient NPC garment hashes** (nor roughly half of ambient ped model hashes). Outfit-tag removal (`MISC::_REMOVE_OUTFIT_COLLECTION_ITEMS_WITH_TAG`) handles dresses, swimsuits, tops, bottoms, shorts, and Speedos dynamically without relying solely on `items.tsv`. Any unnamed male NPC carrying no Speedo/briefs/underwear/swimsuit tag is left untouched to preserve normal shorts.
 - Mission auto-pass/skipping is intentionally off by default (`allow_mission_auto_pass = 0`, `action = log_only`) to avoid breaking story progression or saves.
 - Cutscene warnings currently trigger via `ANIMSCENE::_IS_CUTSCENE_PLAYING` and subtitle notifications.
 

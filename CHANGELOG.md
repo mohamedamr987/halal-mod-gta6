@@ -2,6 +2,19 @@
 
 All notable changes to **Halal Mod** are documented here.
 
+## `v0.7.7` — 2026-12-29
+- **Full pool scan:** Raised `World.get_all_peds(256)` → `World.get_all_peds(1024)` so nearby beach/club NPCs past arbitrary pool slot 256 are never missed.
+- **Cooldown retries & appearance fallback:** Replaced permanent 4-try give-up with cooldown retries (up to 12 attempts, `6s` load timeout, bottoms kept on female retries through try 6), added `MISC::_COPY_APPEARANCE_OF_PED_TO_OUTFIT_COLLECTION` fallback when `_COPY_PED_OUTFIT_TO_COLLECTION` returns 0 items, and added explicit `JOB_FAIL` + `POOL` diagnostic logs.
+- **Speedo / briefs tag probe for men:** Probes unnamed/swim male NPCs for `speedo(s)`, `briefs`, `swimbrief(s)`, `underwear`, `undies`, `boxers`, `panties`, `lingerie`, `bikini`, `bikinibottom(s)`, `thong(s)`, `towel(s)`, `jockstrap`, `swimsuit(s)`, `swimwear`, `swim`, `monokini`, `micro` (never probing `short`/`shorts`/`bottoms`/`pants`). Covers matches in hoodie + long pants while keeping men in normal shorts untouched.
+- **Expanded clubwear/bikini strip tags:** Added `bodysuit`, `catsuit`, `leotard`, `monokini`, `fishnet(s)`, `stockings`, `swim`, `thong(s)`, `speedo(s)`, `swimbriefs`, `halter(top)`, `tubetop`, `tube`, `strapless`, `cropped`, `tanktop`.
+- **Docs:** Added multi-runner/platform Compatibility table to `README.md`.
+
+## `v0.7.6` — 2026-12-29
+- **Tag-based clean replacement (no outfit stacking):** Uses `MISC::_REMOVE_OUTFIT_COLLECTION_ITEMS_WITH_TAG` (`"i32,u32->b"`, looped per tag until `false`) to remove old dresses, skirts, swimsuits, bikinis, bras, shorts, and tops before inserting modest clothes — while keeping body/identity tags (`head`, `hair`, `eyes`, `skin`, `teeth`, `stubble`) and shoes/accessories intact with a `< 4` item safety latch. Confirmed live removing `tops`, `shirt`, `bottoms`, `short`, `swimsuit`, `dress`, and `fullbody`.
+
+## `v0.7.5` — 2026-12-29
+- **Male shorts & casual outfits preserved:** Stopped the unnamed-male `need_bot = true` fallback from replacing normal shorts with hoodies + long pants. Kept `a_m_*_swim_*` top-only and expanded `MALE_CASUAL_MODELS` to 30 models (including `activewear`, `fitness`, `sports`, `yoga`).
+
 ## `v0.7.4` — 2026-12-29
 - **Male normal shorts kept modest (`halal_mod.luau`):** Split garment rules by gender. Cargo, chino, board, baggy denim, basketball/sports, track, pajama, work, and classic swim shorts are kept untouched on men; only bottoms shorter than normal shorts (briefs, boxers, bath towel, short/mid-thigh/split-hem swim shorts, cutoffs) are replaced. Shirtless men in normal shorts receive a modest top only.
 - **Model-aware male & service filtering (`game_data.tsv`):** Left 26 known casual/street male models untouched unless wearing a revealing item; added 28 uniformed/service models (EMTs, coast guard, security/prison guards, park rangers, medical/food service) to the exclusion list.
